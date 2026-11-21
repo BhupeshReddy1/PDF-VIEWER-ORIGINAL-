@@ -119,7 +119,8 @@ private fun PdfPages(engine: PdfEngine) {
     val currentPage by remember { derivedStateOf { listState.firstVisibleItemIndex + 1 } }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant)) {
-        val renderWidthPx = with(LocalDensity.current) { (maxWidth * 2f).roundToPx() }.coerceAtMost(2000)
+        val viewportWidth = maxWidth
+        val renderWidthPx = with(LocalDensity.current) { (viewportWidth * 2f).roundToPx() }.coerceAtMost(2000)
 
         Box(
             Modifier.fillMaxSize()
@@ -128,7 +129,7 @@ private fun PdfPages(engine: PdfEngine) {
         ) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.width(maxWidth * zoom).fillMaxHeight(),
+                modifier = Modifier.width(viewportWidth * zoom).fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 8.dp),
             ) {
