@@ -58,8 +58,8 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
 
-    // PDF parsing/rendering (Apache 2.0). Supports password-protected files.
-    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    // PDF rendering with PDFium (same engine as Chrome). Supports password-protected files.
+    implementation("io.legere:pdfiumandroid:1.0.32")
 
     testImplementation("junit:junit:4.13.2")
 }
