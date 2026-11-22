@@ -5,7 +5,6 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -63,8 +62,8 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         val file = cachedFile ?: return
         _state.value = PdfUiState.Loading(displayName)
         try {
-            _state.value = PdfUiState.Ready(displayName, PdfEngine.open(file, password))
-        } catch (e: InvalidPasswordException) {
+            _state.value = PdfUiState.Ready(displayName, PdfEngine.open(getApplication<Application>(), file, password))
+        } catch (e: PdfPasswordRequiredException) {
             _state.value = PdfUiState.NeedsPassword(displayName, wrong = password.isNotEmpty())
         } catch (e: CancellationException) {
             throw e

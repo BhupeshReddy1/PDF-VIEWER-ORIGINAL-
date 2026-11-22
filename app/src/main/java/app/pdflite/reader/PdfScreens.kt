@@ -174,7 +174,7 @@ private fun PdfPage(engine: PdfEngine, index: Int, renderWidthPx: Int) {
                 bmp.asImageBitmap(), "Page ${index + 1}",
                 Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds,
             )
-            failed -> Text("Couldn't render page ${index + 1}", Modifier.align(Alignment.Center), color = Color.Gray)
+            failed -> Text("Couldn't render page ${index + 1}\n${engine.lastError ?: ""}", Modifier.align(Alignment.Center).padding(16.dp), color = Color.Gray)
             else -> CircularProgressIndicator(Modifier.align(Alignment.Center))
         }
     }
