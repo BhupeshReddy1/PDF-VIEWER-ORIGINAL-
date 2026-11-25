@@ -1,11 +1,16 @@
 package app.pdflite.reader
 
 import android.app.Application
+import android.content.ContentResolver
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.InputStream
+import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,32 +24,43 @@ sealed interface PdfUiState {
     data object Empty : PdfUiState
     data class Loading(val name: String) : PdfUiState
     data class NeedsPassword(val name: String, val wrong: Boolean) : PdfUiState
-    data class Ready(val name: String, val engine: PdfEngine) : PdfUiState
+    data class Ready(val name: String, val id: String, val engine: PdfEngine) : PdfUiState
     data class Failed(val message: String) : PdfUiState
 }
 
+private const val UNAVAILABLE =
+    "This file can't be opened any more. The app that shared it no longer allows access. " +
+        "Open it again from its source (e.g. the email), and star it to keep a copy here."
+
 class PdfViewModel(app: Application) : AndroidViewModel(app) {
+    val store = LibraryStore(app)
+    val prefs = Prefs(app)
+
     private val _state = MutableStateFlow<PdfUiState>(PdfUiState.Empty)
     val state: StateFlow<PdfUiState> = _state.asStateFlow()
 
+    private val resolver: ContentResolver get() = getApplication<Application>().contentResolver
     private var cachedFile: File? = null
     private var displayName = ""
+    private var currentUri: String? = null
+    private var currentId = ""
     private var job: Job? = null
 
+    /** Open a file from "Open with", Share, or the file picker. */
     fun open(uri: Uri) {
-        job?.cancel()
-        job = viewModelScope.launch {
-            closeEngine()
-            displayName = queryName(uri)
-            _state.value = PdfUiState.Loading(displayName)
-            try {
-                cachedFile = withContext(Dispatchers.IO) { copyToCache(uri) }
-                tryOpen("")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _state.value = PdfUiState.Failed("Couldn't open this file: ${e.message ?: "unknown error"}")
-            }
+        // Works when the sender offers a persistable grant (file picker does); ignored otherwise.
+        runCatching { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        launchOpen(queryName(uri), uri.toString()) { resolver.openInputStream(uri) }
+    }
+
+    /** Open from Starred / History. */
+    fun openEntry(e: LibraryEntry) {
+        val copy = store.starredFile(e.id)
+        val uri = e.uri
+        when {
+            e.starred && copy.exists() -> launchOpen(e.name, uri) { copy.inputStream() }
+            uri != null -> launchOpen(e.name, uri) { resolver.openInputStream(Uri.parse(uri)) }
+            else -> _state.value = PdfUiState.Failed(UNAVAILABLE)
         }
     }
 
@@ -58,11 +74,64 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = PdfUiState.Empty
     }
 
+    /** Close the current document and go back to the tabs. */
+    fun close() {
+        job?.cancel()
+        closeEngine()
+        deleteCache()
+        _state.value = PdfUiState.Empty
+    }
+
+    fun toggleStar() {
+        val s = _state.value as? PdfUiState.Ready ?: return
+        val star = store.entries.value.none { it.id == s.id && it.starred }
+        val src = cachedFile
+        viewModelScope.launch(Dispatchers.IO) { runCatching { store.setStarred(s.id, star, src) } }
+    }
+
+    fun unstar(id: String) {
+        viewModelScope.launch(Dispatchers.IO) { runCatching { store.setStarred(id, false, null) } }
+    }
+
+    fun removeFromHistory(id: String) {
+        viewModelScope.launch(Dispatchers.IO) { runCatching { store.removeFromHistory(id) } }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch(Dispatchers.IO) { runCatching { store.clearHistory() } }
+    }
+
+    private fun launchOpen(name: String, uri: String?, input: () -> InputStream?) {
+        job?.cancel()
+        job = viewModelScope.launch {
+            closeEngine()
+            displayName = name
+            currentUri = uri
+            _state.value = PdfUiState.Loading(name)
+            try {
+                withContext(Dispatchers.IO) { copyToCache(input) }
+                tryOpen("")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SecurityException) {
+                _state.value = PdfUiState.Failed(UNAVAILABLE)
+            } catch (e: FileNotFoundException) {
+                _state.value = PdfUiState.Failed(UNAVAILABLE)
+            } catch (e: Exception) {
+                _state.value = PdfUiState.Failed("Couldn't open this file: ${e.message ?: "unknown error"}")
+            }
+        }
+    }
+
     private suspend fun tryOpen(password: String) {
         val file = cachedFile ?: return
         _state.value = PdfUiState.Loading(displayName)
         try {
-            _state.value = PdfUiState.Ready(displayName, PdfEngine.open(getApplication<Application>(), file, password))
+            val engine = PdfEngine.open(getApplication<Application>(), file, password)
+            withContext(Dispatchers.IO) {
+                runCatching { store.recordOpened(currentId, displayName, currentUri, file.length()) }
+            }
+            _state.value = PdfUiState.Ready(displayName, currentId, engine)
         } catch (e: PdfPasswordRequiredException) {
             _state.value = PdfUiState.NeedsPassword(displayName, wrong = password.isNotEmpty())
         } catch (e: CancellationException) {
@@ -72,18 +141,28 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun copyToCache(uri: Uri): File {
+    /** Copies the PDF into cache and computes its SHA-256 (used as the file's id). */
+    private fun copyToCache(input: () -> InputStream?) {
         deleteCache()
         val out = File(getApplication<Application>().cacheDir, "current.pdf")
-        val input = getApplication<Application>().contentResolver.openInputStream(uri)
-            ?: error("cannot read file")
-        input.use { src -> out.outputStream().use { src.copyTo(it) } }
-        return out
+        val digest = MessageDigest.getInstance("SHA-256")
+        (input() ?: throw FileNotFoundException()).use { src ->
+            out.outputStream().use { dst ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = src.read(buf)
+                    if (n < 0) break
+                    digest.update(buf, 0, n)
+                    dst.write(buf, 0, n)
+                }
+            }
+        }
+        cachedFile = out
+        currentId = digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun queryName(uri: Uri): String = runCatching {
-        getApplication<Application>().contentResolver
-            .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null }
     }.getOrNull() ?: uri.lastPathSegment ?: "document.pdf"
 

@@ -57,6 +57,7 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.10.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
 
     // PDF rendering with PDFium (same engine as Chrome). Supports password-protected files.
     implementation("io.legere:pdfiumandroid:1.0.32")
