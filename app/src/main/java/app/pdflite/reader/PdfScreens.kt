@@ -1,5 +1,8 @@
 package app.pdflite.reader
 
+import android.content.ComponentName
+import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +25,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -35,6 +40,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -74,6 +80,40 @@ fun PdfApp(vm: PdfViewModel) {
     }
     val openPicker = { picker.launch(arrayOf("application/pdf")) }
 
+    val context = LocalContext.current
+    // "Save a copy": the system "Save to" screen, so the user can pick any folder or Drive.
+    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        uri?.let {
+            vm.saveCopy(it) { ok ->
+                Toast.makeText(context, if (ok) "Saved" else "Couldn't save the file", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val saveCopy = { saver.launch(vm.suggestedFileName()) }
+    // "Share": the Android share sheet (WhatsApp, Gmail, Drive, Bluetooth, ...).
+    val share = {
+        vm.prepareShare { uri ->
+            if (uri == null) {
+                Toast.makeText(context, "Couldn't share the file", Toast.LENGTH_SHORT).show()
+                return@prepareShare
+            }
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = android.content.ClipData.newRawUri(vm.suggestedFileName(), uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(send, "Share PDF").apply {
+                // Don't offer this app itself in its own share sheet.
+                putExtra(
+                    Intent.EXTRA_EXCLUDE_COMPONENTS,
+                    arrayOf(ComponentName(context, MainActivity::class.java)),
+                )
+            }
+            context.startActivity(chooser)
+        }
+    }
+
     val s = state
     if (s is PdfUiState.Empty) {
         TabsScreen(
@@ -94,6 +134,8 @@ fun PdfApp(vm: PdfViewModel) {
             invert = invert,
             onBack = vm::close,
             onStar = vm::toggleStar,
+            onSaveCopy = saveCopy,
+            onShare = share,
             onToggleInvert = vm.prefs::toggleInvert,
             onSubmitPassword = vm::submitPassword,
             onCancelPassword = vm::cancelPassword,
@@ -240,6 +282,8 @@ private fun ViewerScreen(
     invert: Boolean,
     onBack: () -> Unit,
     onStar: () -> Unit,
+    onSaveCopy: () -> Unit,
+    onShare: () -> Unit,
     onToggleInvert: () -> Unit,
     onSubmitPassword: (String) -> Unit,
     onCancelPassword: () -> Unit,
@@ -268,6 +312,25 @@ private fun ViewerScreen(
                                 contentDescription = if (starred) "Remove star" else "Star this file",
                                 tint = if (starred) StarGold else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                        IconButton(onClick = onShare) {
+                            Icon(Icons.Filled.Share, contentDescription = "Share")
+                        }
+                        var menuOpen by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { menuOpen = true }) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+                            }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Save a copy…") },
+                                    onClick = { menuOpen = false; onSaveCopy() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Share…") },
+                                    onClick = { menuOpen = false; onShare() },
+                                )
+                            }
                         }
                     }
                 },

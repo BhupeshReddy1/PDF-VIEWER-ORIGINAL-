@@ -6,6 +6,8 @@ A simple, ad-free, offline PDF viewer for Android. No Google services, no tracki
 - Shows up in **Open with** and the **Share** menu for PDF files
 - Opens **password-protected** PDFs (asks for the password)
 - Smooth page scrolling, pinch-to-zoom, +/- zoom buttons, page counter
+- **Save a copy** anywhere you like (Downloads, any folder, Google Drive) from the ⋮ menu
+- **Share** the open PDF to WhatsApp, Gmail, Drive, Bluetooth, etc.
 - Light/dark mode follows your phone
 - Temporary copies of opened files are deleted automatically
 
@@ -64,4 +66,4 @@ Open the folder in Android Studio, or install Gradle 8.10+ and run `gradle assem
 Recent files list, remember last page, text search, double-tap zoom, more file types (images, text, EPUB).
 
 ## License
-Add a license of your choice (e.g. MIT). PDF rendering uses [PdfBox-Android](https://github.com/TomRoush/PdfBox-Android) (Apache 2.0).
+MIT — see [LICENSE](LICENSE). PDF rendering uses [PdfiumAndroid](https://github.com/johngray1965/PdfiumAndroidKt) (Apache 2.0).

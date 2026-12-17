@@ -5,6 +5,7 @@ import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
@@ -31,6 +32,15 @@ sealed interface PdfUiState {
 private const val UNAVAILABLE =
     "This file can't be opened any more. The app that shared it no longer allows access. " +
         "Open it again from its source (e.g. the email), and star it to keep a copy here."
+
+/** Folder inside cacheDir that holds the copy handed to other apps by "Share". */
+const val SHARED_DIR = "shared"
+
+/** Makes a display name safe to use as a file name, and makes sure it ends in .pdf. */
+fun safePdfName(name: String): String {
+    val base = name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_").trim().ifEmpty { "document" }
+    return if (base.endsWith(".pdf", ignoreCase = true)) base else "$base.pdf"
+}
 
 class PdfViewModel(app: Application) : AndroidViewModel(app) {
     val store = LibraryStore(app)
@@ -87,6 +97,49 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         val star = store.entries.value.none { it.id == s.id && it.starred }
         val src = cachedFile
         viewModelScope.launch(Dispatchers.IO) { runCatching { store.setStarred(s.id, star, src) } }
+    }
+
+    /** Suggested file name for "Save a copy" / "Share" (always ends in .pdf). */
+    fun suggestedFileName(): String = safePdfName(displayName)
+
+    /**
+     * "Save a copy": writes the open PDF to [dest], a location the user picked in the
+     * system "Save to" screen (Downloads, any folder, Google Drive, ...).
+     */
+    fun saveCopy(dest: Uri, onDone: (Boolean) -> Unit) {
+        val src = cachedFile ?: return onDone(false)
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    (resolver.openOutputStream(dest, "wt") ?: throw FileNotFoundException()).use { out ->
+                        src.inputStream().use { it.copyTo(out) }
+                    }
+                }.isSuccess
+            }
+            onDone(ok)
+        }
+    }
+
+    /**
+     * "Share": copies the open PDF into cache/shared/ under its real name and returns a
+     * content:// Uri other apps (WhatsApp, Gmail, Drive...) can read via FileProvider.
+     */
+    fun prepareShare(onReady: (Uri?) -> Unit) {
+        val src = cachedFile ?: return onReady(null)
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(app.cacheDir, SHARED_DIR)
+                    dir.deleteRecursively() // only keep the latest shared file
+                    dir.mkdirs()
+                    val out = File(dir, safePdfName(displayName))
+                    src.copyTo(out, overwrite = true)
+                    FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", out)
+                }.getOrNull()
+            }
+            onReady(uri)
+        }
     }
 
     fun unstar(id: String) {
