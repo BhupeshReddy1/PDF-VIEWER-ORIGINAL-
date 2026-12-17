@@ -6,6 +6,8 @@ A simple, ad-free, offline PDF viewer for Android. No Google services, no tracki
 - Shows up in **Open with** and the **Share** menu for PDF files
 - Opens **password-protected** PDFs (asks for the password)
 - Smooth page scrolling, pinch-to-zoom, +/- zoom buttons, page counter
+- **Save a copy** anywhere you like (Downloads, any folder, Google Drive) from the ⋮ menu
+- **Share** the open PDF to WhatsApp, Gmail, Drive, Bluetooth, etc.
 - Light/dark mode follows your phone
 - Temporary copies of opened files are deleted automatically
 
